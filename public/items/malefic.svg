@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" role="img">
+<defs><radialGradient id="b" cx="50%" cy="42%" r="62%"><stop offset="0" stop-color="#79119c"/><stop offset="1" stop-color="#380a47"/></radialGradient>
+<radialGradient id="g" cx="50%" cy="50%" r="50%"><stop offset=".72" stop-color="#ca47f5" stop-opacity="0"/><stop offset="1" stop-color="#ca47f5" stop-opacity=".9"/></radialGradient></defs>
+<circle cx="48" cy="48" r="45" fill="url(#b)" stroke="#ca47f5" stroke-width="3"/>
+<circle cx="48" cy="48" r="45" fill="url(#g)"/>
+<g fill="#edc6fa" stroke="#edc6fa" stroke-width="0" style="filter:drop-shadow(0 2px 2px #000a)"><path d="M48 14c4 14 20 22 20 40a20 20 0 0 1-40 0c0-8 4-12 8-16 0 8 4 10 8 10-4-16 0-26 4-34z"/></g>
+<ellipse cx="38" cy="24" rx="18" ry="8" fill="#fff" opacity=".12"/></svg>

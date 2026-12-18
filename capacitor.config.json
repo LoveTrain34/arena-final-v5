@@ -1,0 +1,7 @@
+{
+  "appId": "app.arena.mlbbguide",
+  "appName": "МЛББ Counter",
+  "webDir": "dist-local",
+  "server": { "androidScheme": "https" },
+  "android": { "allowMixedContent": false }
+}

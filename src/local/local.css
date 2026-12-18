@@ -1,0 +1,7 @@
+@import "../styles.css";
+@source "../";
+
+/* вырез и жесты на телефоне */
+body { padding-top: env(safe-area-inset-top); }
+nav.fixed.bottom-0 { padding-bottom: env(safe-area-inset-bottom); }
+html { -webkit-tap-highlight-color: transparent; }

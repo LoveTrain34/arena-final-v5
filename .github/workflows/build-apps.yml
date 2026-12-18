@@ -1,0 +1,42 @@
+# Собирает Windows-программу (.exe) и Android-приложение (.apk) в облаке GitHub.
+# Запуск: вкладка Actions → «Build apps» → Run workflow. Готовые файлы — в разделе Artifacts внизу страницы запуска.
+name: Build apps
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run desktop:dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arena-windows-exe
+          path: |
+            dist-desktop/MLBBCounter-Setup.exe
+            dist-desktop/MLBBCounter-Portable.exe
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - run: npm ci
+      - run: npm run android:init
+      - name: Собираем apk
+        working-directory: android
+        run: ./gradlew assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arena-android-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk

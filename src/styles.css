@@ -1,0 +1,55 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Cormorant Garamond", Georgia, serif;
+  --font-sans: "Manrope", system-ui, sans-serif;
+  --color-bg: #0c0a12;
+  --color-surface: #16131f;
+  --color-surface-2: #211c2e;
+  --color-fg: #f6f0e4;
+  --color-muted: #b3a89a;
+  --color-gold: #e0b15a;
+  --color-line: #3a3148;
+  --color-danger: #d4526a;
+  --color-good: #7dcaa5;
+  --color-tank: #6ea8d6;
+  --color-fighter: #e07a3d;
+  --color-assassin: #c45b7a;
+  --color-mage: #7c6bd6;
+  --color-marksman: #d4a24a;
+  --color-support: #5cbfa0;
+}
+
+@layer base {
+  a,
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+  html {
+    background: var(--color-bg);
+    color: var(--color-fg);
+  }
+  body {
+    font-family: var(--font-sans);
+    min-height: 100vh;
+    background:
+      radial-gradient(ellipse 80% 40% at 50% -10%, color-mix(in oklab, var(--color-gold) 18%, transparent), transparent 60%),
+      var(--color-bg);
+  }
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    font-weight: 700;
+    letter-spacing: 0.01em;
+  }
+  ::selection {
+    background: color-mix(in oklab, var(--color-gold) 35%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
