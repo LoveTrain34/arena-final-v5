@@ -23,7 +23,7 @@
     "dev:local": "vite -c vite.local.config.ts",
     "build:local": "vite build -c vite.local.config.ts && node scripts/local-clean.mjs",
     "desktop:dev": "npm run build:local && electron .",
-    "desktop:dist": "npm run build:local && electron-builder --win nsis portable --publish never",
+    "desktop:dist": "npm run build:local && electron-builder --win portable --publish never",
     "android:init": "npm run build:local && cap add android && cap sync android",
     "android:sync": "npm run build:local && cap sync android",
     "android:open": "cap open android"
