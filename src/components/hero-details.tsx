@@ -1,10 +1,11 @@
 import { Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ItemSlots } from "@/components/item-slots";
 import { Portrait } from "@/components/portrait";
 import { emblemById, heroById, laneLabel, rolePair, spellById, talentById } from "@/data/catalog";
 import type { Hero } from "@/data/types";
-import { saveBuild, saveMain } from "@/lib/local-db";
+import { useLocalAuth } from "@/lib/local-auth";
+import { getCabinet, saveBuild, saveMain, type Cabinet } from "@/lib/local-db";
 
 const SLOTS = ["Пассив", "1", "2", "Ульта"];
 const TAG_LABEL: Record<string, string> = { new: "новый", buff: "бафф", nerf: "нерф", adjust: "изменён" };
@@ -26,6 +27,22 @@ export function HeroDetails({
 }) {
   const [msg, setMsg] = useState("");
   const [lane, setLane] = useState(hero.lane.split("/")[0] ?? "mid");
+  const { user } = useLocalAuth();
+  const [mine, setMine] = useState<Cabinet["builds"]>([]);
+  const [openFor, setOpenFor] = useState("");
+  const [tick, setTick] = useState(0);
+  const showMine = openFor === hero.id;
+
+  // свои сборки на этого героя: кнопка появляется, только если они есть
+  useEffect(() => {
+    let cancel = false;
+    if (!user) return;
+    getCabinet()
+      .then((cab) => { if (!cancel) setMine(cab.builds.filter((b) => b.heroId === hero.id)); })
+      .catch(() => { if (!cancel) setMine([]); });
+    return () => { cancel = true; };
+  }, [user, hero.id, tick]);
+  const myBuilds = user ? mine.filter((b) => b.heroId === hero.id) : [];
   const emblem = emblemById(hero.emblem);
   const talent = talentById(hero.talent);
   const spell = spellById(hero.spell);
@@ -56,7 +73,9 @@ export function HeroDetails({
         items: hero.items,
         situational: hero.sit,
         note: "Скопировано из гида",
+        lane: lane as "gold" | "exp" | "mid" | "jungle" | "roam",
       });
+      setTick((n) => n + 1);
       setMsg("Сборка сохранена в кабинет — её можно переписать.");
     } catch (err) {
       fail(err);
@@ -80,8 +99,35 @@ export function HeroDetails({
           </p>
           <p className="mt-3 max-w-2xl">{hero.blurb}</p>
           {hero.note ? <p className="mt-2 text-gold">{hero.note}</p> : null}
+          {myBuilds.length > 0 ? (
+            <button
+              type="button"
+              aria-expanded={showMine}
+              onClick={() => setOpenFor(showMine ? "" : hero.id)}
+              className="mt-3 min-h-11 rounded-full border border-gold px-4 font-semibold text-gold"
+            >
+              {showMine ? "Скрыть мою сборку" : myBuilds.length > 1 ? `Мои сборки (${myBuilds.length})` : "Моя сборка"}
+            </button>
+          ) : null}
         </div>
       </div>
+
+      {showMine
+        ? myBuilds.map((b) => (
+            <section key={b.id} className="rounded-2xl border border-gold/60 bg-bg p-4" aria-label="Моя сборка">
+              <h3 className="text-2xl">
+                {b.title}
+                {b.lane ? <span className="text-gold"> · {laneLabel(b.lane)}</span> : null}
+              </h3>
+              {b.author ? <p className="text-xs text-gold">Автор сборки: {b.author}</p> : null}
+              <div className="mt-3"><ItemSlots ids={b.items} situational={b.situational} /></div>
+              <p className="mt-3 text-sm text-muted">
+                {emblemById(b.emblemId)?.name} · {talentById(b.talentId)?.name} · {spellById(b.spellId)?.name}
+              </p>
+              {b.note ? <p className="mt-1 text-sm">{b.note}</p> : null}
+            </section>
+          ))
+        : null}
 
       <section className="rounded-2xl border border-line bg-bg p-4">
         <h3 className="text-2xl">Способки</h3>
@@ -160,7 +206,7 @@ export function HeroDetails({
 
       <section className="rounded-2xl border border-gold/40 bg-bg p-4">
         <h3 className="text-2xl">В свой кабинет</h3>
-        <p className="text-sm text-muted">Нужен вход на этом устройстве. Мейнов не больше пяти, сборок — двенадцати. Сборку потом можно переписать.</p>
+        <p className="text-sm text-muted">Нужен вход на этом устройстве. Мейнов не больше пяти, сборок — сорока. Сборку потом можно переписать.</p>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <select
             value={lane}
