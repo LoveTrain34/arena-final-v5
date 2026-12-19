@@ -1,9 +1,11 @@
 import { z } from "zod";
 import { data, heroById } from "@/data/catalog";
+import { encodeShare, makeShare, parseShare } from "@/lib/build-share";
 
 const SESSION_KEY = "arena.local.userId";
 const ROLES = ["tank", "fighter", "assassin", "mage", "marksman", "support"] as const;
 const LANES = ["gold", "exp", "mid", "jungle", "roam"] as const;
+const MAX_BUILDS = 40;
 
 const itemIds = new Set(data.items.map((i) => i.id));
 const spellIds = new Set(data.spells.map((s) => s.id));
@@ -26,6 +28,7 @@ const MainInput = z.object({
 const BuildInput = z.object({
   id: z.number().int().positive().optional(),
   heroId: z.string().trim().max(40),
+  lane: z.enum(["", ...LANES]).default(""),
   title: z.string().trim().min(1).max(32),
   emblemId: z.string(),
   talentId: z.string(),
@@ -44,6 +47,8 @@ export type Cabinet = {
     id: number;
     heroId: string;
     title: string;
+    lane: string;
+    author: string;
     emblemId: string;
     talentId: string;
     spellId: string;
@@ -64,6 +69,8 @@ export type ArenaBackup = {
     userId: string;
     heroId: string;
     title: string;
+    lane?: string;
+    author?: string;
     emblemId: string;
     talentId: string;
     spellId: string;
@@ -142,6 +149,10 @@ async function openDb(): Promise<Db> {
   const { PGlite } = await import("@electric-sql/pglite");
   const db = await PGlite.create("idb://arena-local-v1");
   await db.exec(SCHEMA);
+  // сборки с лайном и автором (для обмена); старые базы дополняются без потери данных
+  await db.exec(
+    "alter table builds add column if not exists lane text not null default ''; alter table builds add column if not exists author text not null default '';",
+  );
   return db;
 }
 
@@ -290,13 +301,15 @@ export async function getCabinet(): Promise<Cabinet> {
     id: number;
     hero_id: string;
     title: string;
+    lane: string;
+    author: string;
     emblem_id: string;
     talent_id: string;
     spell_id: string;
     items: string;
     situational: string;
     note: string;
-  }>("select id, hero_id, title, emblem_id, talent_id, spell_id, items, situational, note from builds where user_id = $1 order by updated_at desc", [userId]);
+  }>("select id, hero_id, title, lane, author, emblem_id, talent_id, spell_id, items, situational, note from builds where user_id = $1 order by updated_at desc", [userId]);
   const row = profiles.rows[0];
   return {
     profile: row
@@ -318,6 +331,8 @@ export async function getCabinet(): Promise<Cabinet> {
       id: Number(b.id),
       heroId: b.hero_id,
       title: b.title,
+      lane: b.lane,
+      author: b.author,
       emblemId: b.emblem_id,
       talentId: b.talent_id,
       spellId: b.spell_id,
@@ -381,24 +396,81 @@ export async function saveBuild(raw: unknown) {
   assertLoadout(input.heroId, input.emblemId, input.talentId, input.spellId, input.items, input.situational);
   const db = await getDb();
   const items = input.items.filter(Boolean).join(",");
+  const author = "";
   if (input.id) {
     const owned = await db.query<{ id: number }>("select id from builds where id = $1 and user_id = $2", [input.id, userId]);
     if (!owned.rows[0]) throw new Error("Сборка не найдена");
     await db.query(
       `update builds set hero_id = $1, title = $2, emblem_id = $3, talent_id = $4, spell_id = $5,
-        items = $6, situational = $7, note = $8, updated_at = now()
+        items = $6, situational = $7, note = $8, lane = $11, updated_at = now()
        where id = $9 and user_id = $10`,
-      [input.heroId, input.title, input.emblemId, input.talentId, input.spellId, items, input.situational, input.note, input.id, userId],
+      [input.heroId, input.title, input.emblemId, input.talentId, input.spellId, items, input.situational, input.note, input.id, userId, input.lane],
     );
   } else {
     const count = await db.query<{ n: number }>("select count(*)::int as n from builds where user_id = $1", [userId]);
-    if (Number(count.rows[0]?.n ?? 0) >= 12) throw new Error("Не больше 12 своих сборок");
+    if (Number(count.rows[0]?.n ?? 0) >= MAX_BUILDS) throw new Error(`Не больше ${MAX_BUILDS} сборок в кабинете`);
     await db.query(
-      `insert into builds (user_id, hero_id, title, emblem_id, talent_id, spell_id, items, situational, note)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-      [userId, input.heroId, input.title, input.emblemId, input.talentId, input.spellId, items, input.situational, input.note],
+      `insert into builds (user_id, hero_id, title, emblem_id, talent_id, spell_id, items, situational, note, lane, author)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+      [userId, input.heroId, input.title, input.emblemId, input.talentId, input.spellId, items, input.situational, input.note, input.lane, author],
     );
   }
+}
+
+/** Ник для подписи: «Имя на арене», а если его нет — имя аккаунта. */
+async function myNick(userId: string): Promise<string> {
+  const db = await getDb();
+  const p = await db.query<{ display_name: string }>("select display_name from profiles where user_id = $1", [userId]);
+  const u = await db.query<{ name: string }>("select name from users where id = $1", [userId]);
+  return (p.rows[0]?.display_name || u.rows[0]?.name || "").trim();
+}
+
+/** Готовая к отправке сборка: файл (JSON) и короткий код. Подпись — ник автора. */
+export async function exportBuild(id: number): Promise<{ filename: string; json: string; code: string; author: string }> {
+  const userId = requireUserId();
+  const db = await getDb();
+  const res = await db.query<{
+    hero_id: string; title: string; lane: string; author: string; emblem_id: string; talent_id: string;
+    spell_id: string; items: string; situational: string; note: string;
+  }>(
+    "select hero_id, title, lane, author, emblem_id, talent_id, spell_id, items, situational, note from builds where id = $1 and user_id = $2",
+    [id, userId],
+  );
+  const b = res.rows[0];
+  if (!b) throw new Error("Сборка не найдена");
+  // у чужой (импортированной) сборки автор остаётся прежним — подпись не теряется
+  const author = b.author || (await myNick(userId));
+  if (!author) throw new Error("Сначала укажи «Имя на арене» в профиле — оно будет подписью автора.");
+  const share = makeShare(author.slice(0, 24), {
+    heroId: b.hero_id,
+    lane: (LANES as readonly string[]).includes(b.lane) ? (b.lane as (typeof LANES)[number]) : "",
+    title: b.title,
+    emblemId: b.emblem_id,
+    talentId: b.talent_id,
+    spellId: b.spell_id,
+    items: b.items ? b.items.split(",").filter(Boolean) : [],
+    situational: b.situational,
+    note: b.note,
+  });
+  const safe = `${heroById(b.hero_id)?.en ?? b.hero_id}-${b.title}`.replace(/[^\p{L}\p{N}._-]+/gu, "_").slice(0, 60);
+  return { filename: `${safe}.mlbb.json`, json: JSON.stringify(share, null, 2), code: encodeShare(share), author: share.author };
+}
+
+/** Импорт сборки из файла или кода: попадает в кабинет с подписью автора. */
+export async function importBuild(text: string): Promise<{ title: string; author: string }> {
+  const userId = requireUserId();
+  const share = parseShare(text);
+  const b = share.build;
+  assertLoadout(b.heroId, b.emblemId, b.talentId, b.spellId, b.items.filter(Boolean), b.situational);
+  const db = await getDb();
+  const count = await db.query<{ n: number }>("select count(*)::int as n from builds where user_id = $1", [userId]);
+  if (Number(count.rows[0]?.n ?? 0) >= MAX_BUILDS) throw new Error(`Не больше ${MAX_BUILDS} сборок в кабинете`);
+  await db.query(
+    `insert into builds (user_id, hero_id, title, emblem_id, talent_id, spell_id, items, situational, note, lane, author)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+    [userId, b.heroId, b.title, b.emblemId, b.talentId, b.spellId, b.items.filter(Boolean).join(","), b.situational, b.note, b.lane, share.author],
+  );
+  return { title: b.title, author: share.author };
 }
 
 export async function deleteBuild(id: number) {
@@ -432,13 +504,15 @@ export async function exportDatabase(): Promise<ArenaBackup> {
     user_id: string;
     hero_id: string;
     title: string;
+    lane: string;
+    author: string;
     emblem_id: string;
     talent_id: string;
     spell_id: string;
     items: string;
     situational: string;
     note: string;
-  }>("select id, user_id, hero_id, title, emblem_id, talent_id, spell_id, items, situational, note from builds order by id");
+  }>("select id, user_id, hero_id, title, lane, author, emblem_id, talent_id, spell_id, items, situational, note from builds order by id");
   return {
     format: "arena-pglite-v1",
     exportedAt: new Date().toISOString(),
@@ -469,6 +543,8 @@ export async function exportDatabase(): Promise<ArenaBackup> {
       userId: b.user_id,
       heroId: b.hero_id,
       title: b.title,
+      lane: b.lane,
+      author: b.author,
       emblemId: b.emblem_id,
       talentId: b.talent_id,
       spellId: b.spell_id,
@@ -540,7 +616,7 @@ export async function importDatabase(raw: unknown): Promise<number> {
       const heroId = str(row, "heroId", 40);
       if (!userId || !heroId) continue;
       await db.query(
-        "insert into builds (user_id, hero_id, title, emblem_id, talent_id, spell_id, items, situational, note) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+        "insert into builds (user_id, hero_id, title, emblem_id, talent_id, spell_id, items, situational, note, lane, author) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
         [
           userId,
           heroId,
@@ -551,6 +627,8 @@ export async function importDatabase(raw: unknown): Promise<number> {
           str(row, "items", 240),
           str(row, "situational", 40),
           str(row, "note", 180),
+          (LANES as readonly string[]).includes(str(row, "lane", 20)) ? str(row, "lane", 20) : "",
+          str(row, "author", 24),
         ],
       );
     }

@@ -1,5 +1,5 @@
 import { createFileRoute, Navigate } from "@tanstack/react-router";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
 import { DbTransfer } from "@/components/db-transfer";
 import { ItemSlots } from "@/components/item-slots";
 import {
@@ -18,7 +18,17 @@ import {
 import type { Role } from "@/data/types";
 import { searchHeroes } from "@/lib/search";
 import { useLocalAuth } from "@/lib/local-auth";
-import { deleteBuild, deleteMain, getCabinet, saveBuild, saveMain, saveProfile, type Cabinet } from "@/lib/local-db";
+import {
+  deleteBuild,
+  deleteMain,
+  exportBuild,
+  getCabinet,
+  importBuild,
+  saveBuild,
+  saveMain,
+  saveProfile,
+  type Cabinet,
+} from "@/lib/local-db";
 
 export const Route = createFileRoute("/profile")({ component: ProfilePage });
 
@@ -61,6 +71,10 @@ function CabinetScreen() {
   const [items, setItems] = useState<string[]>(["arcane-boots", "enchanted", "genius", "lt", "holy", "glaive"]);
   const [sit, setSit] = useState("glowing");
   const [note, setNote] = useState("");
+  const [buildLane, setBuildLane] = useState("mid");
+  const [info, setInfo] = useState("");
+  const [code, setCode] = useState("");
+  const [shown, setShown] = useState<{ id: number; code: string } | null>(null);
 
   async function reload() {
     const next = await getCabinet();
@@ -113,7 +127,7 @@ function CabinetScreen() {
     setError("");
     try {
       await saveBuild({
-        id: buildId, heroId: buildHero, title, emblemId: emblem, talentId: talent, spellId: spell, items: items.filter(Boolean), situational: sit, note,
+        id: buildId, heroId: buildHero, lane: buildLane as "" | "gold" | "exp" | "mid" | "jungle" | "roam", title, emblemId: emblem, talentId: talent, spellId: spell, items: items.filter(Boolean), situational: sit, note,
       });
       setBuildId(undefined);
       await reload();
@@ -123,6 +137,7 @@ function CabinetScreen() {
   function editBuild(b: Cabinet["builds"][number]) {
     setBuildId(b.id);
     setBuildHero(b.heroId);
+    setBuildLane(b.lane);
     setTitle(b.title);
     setEmblem(b.emblemId);
     setTalent(b.talentId);
@@ -133,6 +148,40 @@ function CabinetScreen() {
   }
 
   const talents = talentsFor(emblem);
+
+  function download(name: string, text: string) {
+    const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+  async function onExport(id: number) {
+    setError("");
+    setInfo("");
+    try {
+      const out = await exportBuild(id);
+      download(out.filename, out.json);
+      setShown({ id, code: out.code });
+      setInfo(`Сборка сохранена в файл с подписью автора «${out.author}». Ниже — короткий код, его можно отправить текстом.`);
+    } catch (err) { setError(explain(err)); }
+  }
+  async function onImport(text: string) {
+    setError("");
+    setInfo("");
+    try {
+      const done = await importBuild(text);
+      setCode("");
+      setInfo(`Сборка «${done.title}» добавлена. Автор: ${done.author}.`);
+      await reload();
+    } catch (err) { setError(explain(err)); }
+  }
+  async function onImportFile(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (file) await onImport(await file.text());
+  }
 
   return (
     <div className="space-y-6">
@@ -207,12 +256,20 @@ function CabinetScreen() {
                 <div className="flex gap-3">
                   {hero ? <img src={hero.art} alt="" className="h-16 w-16 rounded-lg object-cover" /> : null}
                   <div className="min-w-0">
-                    <p className="font-semibold">{b.title} · {hero?.name}</p>
+                    <p className="font-semibold">{b.title} · {hero?.name}{b.lane ? <span className="text-gold"> · {laneLabel(b.lane)}</span> : null}</p>
+                    {b.author ? <p className="text-xs text-gold">Автор сборки: {b.author}</p> : null}
                     <div className="mt-2"><ItemSlots ids={b.items} situational={b.situational} compact /></div>
                     <p className="text-xs text-muted">{emblemById(b.emblemId)?.name} · {talentById(b.talentId)?.name} · {spellById(b.spellId)?.name}</p>
                     {b.note ? <p className="text-sm">{b.note}</p> : null}
+                    {shown?.id === b.id ? (
+                      <div className="mt-2 flex gap-2">
+                        <input readOnly value={shown.code} onFocus={(e) => e.currentTarget.select()} className="min-h-9 min-w-0 flex-1 rounded-lg border border-line bg-surface px-2 text-xs" />
+                        <button type="button" className="rounded-full border border-gold px-3 text-xs text-gold" onClick={() => void navigator.clipboard?.writeText(shown.code).then(() => setInfo("Код скопирован."))}>Копировать</button>
+                      </div>
+                    ) : null}
                     <div className="mt-1 flex gap-3 text-sm">
                       <button type="button" className="text-gold" onClick={() => editBuild(b)}>Править</button>
+                      <button type="button" className="text-gold" onClick={() => void onExport(b.id)}>Экспорт</button>
                       <button type="button" className="text-danger" onClick={async () => { await deleteBuild(b.id); await reload(); }}>Удалить</button>
                     </div>
                   </div>
@@ -221,12 +278,29 @@ function CabinetScreen() {
             );
           })}
         </div>
+        {info ? <p className="mt-3 text-sm text-good">{info}</p> : null}
+        <div className="mt-4 rounded-xl border border-line bg-surface-2 p-3">
+          <h3 className="text-xl">Импорт сборки</h3>
+          <p className="text-sm text-muted">Вставь код или выбери файл .mlbb.json от другого игрока — сборка появится здесь с подписью автора.</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="Код вида MLBB1.…" className="min-h-11 min-w-0 flex-1 rounded-xl border border-line bg-surface px-3" />
+            <button type="button" disabled={!code.trim()} onClick={() => void onImport(code)} className="min-h-11 rounded-full border border-gold px-4 text-gold disabled:opacity-50">Добавить по коду</button>
+            <label className="min-h-11 cursor-pointer rounded-full border border-line px-4 py-2.5 text-sm">
+              Выбрать файл
+              <input type="file" accept="application/json,.json" className="sr-only" onChange={(e) => void onImportFile(e)} />
+            </label>
+          </div>
+        </div>
         <form onSubmit={onBuild} className="mt-4 grid gap-2">
           <h3 className="text-xl">{buildId ? "Правим сборку" : "Новая сборка"}</h3>
           <div className="grid gap-2 md:grid-cols-2">
             <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={32} className="min-h-11 rounded-xl border border-line bg-surface-2 px-3" />
             <select value={buildHero} onChange={(e) => setBuildHero(e.target.value)} className="min-h-11 rounded-xl border border-line bg-surface-2 px-3">
               {heroes.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}
+            </select>
+            <select value={buildLane} onChange={(e) => setBuildLane(e.target.value)} aria-label="Лайн" className="min-h-11 rounded-xl border border-line bg-surface-2 px-3 md:col-span-2">
+              <option value="">Лайн не указан</option>
+              {LANE_KEYS.map((k) => <option key={k} value={k}>{LANES[k]}</option>)}
             </select>
             <select value={emblem} onChange={(e) => { setEmblem(e.target.value); const next = talentsFor(e.target.value)[0]; if (next) setTalent(next.id); }} className="min-h-11 rounded-xl border border-line bg-surface-2 px-3">
               {["tank", "fighter", "assassin", "mage", "marksman", "support"].map((id) => <option key={id} value={id}>{emblemById(id)?.name}</option>)}
@@ -252,6 +326,7 @@ function CabinetScreen() {
               </select>
             ))}
           </div>
+          <ItemSlots ids={items} situational={sit} compact />
           <label className="text-sm">Ситуативный предмет
             <select value={sit} onChange={(e) => setSit(e.target.value)} className="mt-1 min-h-11 w-full rounded-xl border border-line bg-surface-2 px-3">
               {data.items.map((it) => <option key={it.id} value={it.id}>{it.name}</option>)}
